@@ -1,0 +1,19 @@
+# A load balancer on port 80, like the other services: TLS ends in front of it, and what ends it
+# must send X-Forwarded-Proto: https (the app redirects plain HTTP to HTTPS, except /healthz).
+# To keep it off the internet, on the virtual network only, add the annotation
+#   service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+apiVersion: v1
+kind: Service
+metadata:
+  name: swish-diagnostics
+  labels:
+    app: swish-diagnostics
+spec:
+  type: LoadBalancer
+  selector:
+    app: swish-diagnostics
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,9 @@
+# kubectl apply -k deploy/k8s/overlays/production/web
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../base/web
+components:
+  - ../config
+  # The deployments page's kubeconfigs, once the Secret swish-diagnostics-kubeconfigs exists:
+  # - ../../../components/kubeconfigs

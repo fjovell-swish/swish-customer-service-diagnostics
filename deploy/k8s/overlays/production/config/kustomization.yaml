@@ -1,0 +1,25 @@
+# What production sets, for the app and its migrate job alike: the image's tag and the settings.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+  - name: swishacr098e18.azurecr.io/swish-diagnostics
+    newTag: production
+patches:
+  - target:
+      kind: ConfigMap
+      name: swish-diagnostics-config
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: swish-diagnostics-config
+      data:
+        ENVIRONMENT: production
+        # TODO: the real host name ("swish-diagnostics" stays: the probes send it).
+        DJANGO_ALLOWED_HOSTS: diagnostics.example.com,swish-diagnostics
+        DJANGO_CSRF_TRUSTED_ORIGINS: https://diagnostics.example.com
+        # TODO: the Entra ID app registration and the groups that grant each role.
+        MICROSOFT_TENANT_ID: ""
+        MICROSOFT_CLIENT_ID: ""
+        MICROSOFT_DATA_GROUPS: ""
+        MICROSOFT_SUPPORT_GROUPS: ""

@@ -100,6 +100,11 @@ and this repo lives under a personal account, so GitHub refuses to run them from
   token's groups (below); `templates/admin/login.html` puts its button first. `config/routers.py`: keeps
   the services' models off `default` and never migrates them. `config/tenancy.py`: the admin's
   tenant switcher.
+- `deploy/k8s/`: the Kubernetes manifests (Kustomize: `base/`, `overlays/staging|production`,
+  each with `web` and `migrate`), following the other services' conventions on the clusters; its
+  README has the prerequisites and the deploy steps. A new setting goes in
+  `base/config/configmap.yaml` or `secret.example.yaml`, as well as in `.env.example`. Nothing
+  applies them yet: no pipeline, and real secrets never go in the repository.
 - `docker/`: the image. `Dockerfile` (two stages: the hashed lockfile into a virtualenv, then the
   app on top, root-owned and read-only to uid 1000, static files collected at build time);
   `entrypoint.sh` runs the role it's given: `web`, `migrate` or `manage <command>`;

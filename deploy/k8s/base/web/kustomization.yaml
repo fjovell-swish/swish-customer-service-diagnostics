@@ -1,0 +1,9 @@
+# The app: Django and the MCP API, behind a load balancer.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: swish-diagnostics
+resources:
+  - ../config
+  - deployment.yaml
+  - service.yaml
+  - poddisruptionbudget.yaml

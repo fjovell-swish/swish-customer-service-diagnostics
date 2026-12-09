@@ -1,0 +1,8 @@
+# What the app and its migrate job share: the namespace, the service account and the settings.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: swish-diagnostics
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml

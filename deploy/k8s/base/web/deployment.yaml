@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: swish-diagnostics
+  labels:
+    app: swish-diagnostics
+spec:
+  # Any replica answers any request: sessions are in the database and /mcp keeps no state.
+  replicas: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 10
+  selector:
+    matchLabels:
+      app: swish-diagnostics
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: swish-diagnostics
+    spec:
+      serviceAccountName: swish-diagnostics
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: regcred
+      # The image's own user (docker/Dockerfile): nothing runs as root.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # preStop's wait plus gunicorn's graceful timeout (30 s).
+      terminationGracePeriodSeconds: 45
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: swish-diagnostics
+      containers:
+        - name: swish-diagnostics
+          image: swishacr098e18.azurecr.io/swish-diagnostics
+          # The tag moves with each build (CI pushes, then restarts the rollout), as for the
+          # other services.
+          imagePullPolicy: Always
+          # docker/entrypoint.sh's role: gunicorn with uvicorn workers on $PORT.
+          args: ["web"]
+          envFrom:
+            - configMapRef:
+                name: swish-diagnostics-config
+            - secretRef:
+                name: swish-diagnostics-secret
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          # /healthz is exempt from the redirect to HTTPS and doesn't touch a database, so a
+          # database outage doesn't restart the pods. The Host header is one of
+          # DJANGO_ALLOWED_HOSTS.
+          startupProbe:
+            httpGet: &healthz
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: swish-diagnostics
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: *healthz
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: *healthz
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving while the load balancer takes the pod out.
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            # The image needs no writable file at runtime, except gunicorn's in /tmp.
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

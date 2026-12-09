@@ -331,7 +331,9 @@ gate applies (`.github/workflows/`):
 ## Deployment
 
 There's no deployment pipeline for now: CI builds and checks the image (`docker/`), and an
-environment runs it with the variables in `.env.example`'s production block. The image's
+environment runs it with the variables in `.env.example`'s production block. The Kubernetes
+manifests for the AKS clusters (namespace, ConfigMap, Deployment, Service, migrate Job; staging
+and production overlays) and the steps to deploy them are in [`deploy/k8s/`](deploy/k8s/README.md). The image's
 entrypoint takes a role: `web` (gunicorn with uvicorn workers), `migrate` (run it once before
 rolling out a new image, never at container start: two replicas would race) or
 `manage <command>`. The app needs network access to the environment's api-ocpp Postgres (and

@@ -1,0 +1,35 @@
+# Optional: the deployments page's view of the clusters. Mounts the Secret
+# swish-diagnostics-kubeconfigs (one kubeconfig per key: staging, production, csms-production;
+# read-only accounts) and points the app at the files. Without it every cluster shows "unknown".
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+      name: swish-diagnostics
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: swish-diagnostics
+      spec:
+        template:
+          spec:
+            containers:
+              - name: swish-diagnostics
+                env:
+                  - name: KUBECONFIG_STAGING
+                    value: /etc/swish-diagnostics/kubeconfigs/staging
+                  - name: KUBECONFIG_PRODUCTION
+                    value: /etc/swish-diagnostics/kubeconfigs/production
+                  - name: KUBECONFIG_CSMS_PRODUCTION
+                    value: /etc/swish-diagnostics/kubeconfigs/csms-production
+                volumeMounts:
+                  - name: kubeconfigs
+                    mountPath: /etc/swish-diagnostics/kubeconfigs
+                    readOnly: true
+            volumes:
+              - name: kubeconfigs
+                secret:
+                  secretName: swish-diagnostics-kubeconfigs
+                  defaultMode: 0440

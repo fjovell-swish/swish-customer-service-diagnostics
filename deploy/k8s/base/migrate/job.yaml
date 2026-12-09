@@ -1,0 +1,58 @@
+# `manage.py migrate` on the new image, once, before the rollout: never at container start, where
+# two replicas would race. A Job can't be changed: delete the previous one before applying
+# (README.md), or wait for its ttl.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: swish-diagnostics-migrate
+  labels:
+    app: swish-diagnostics-migrate
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: swish-diagnostics-migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: swish-diagnostics
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: regcred
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: swishacr098e18.azurecr.io/swish-diagnostics
+          imagePullPolicy: Always
+          args: ["migrate"]
+          envFrom:
+            - configMapRef:
+                name: swish-diagnostics-config
+            - secretRef:
+                name: swish-diagnostics-secret
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

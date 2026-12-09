@@ -1,0 +1,7 @@
+# The migrate job: this app's own tables (cases, users), before each rollout of a new image.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: swish-diagnostics
+resources:
+  - ../config
+  - job.yaml

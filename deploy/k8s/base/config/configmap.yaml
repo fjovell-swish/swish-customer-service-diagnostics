@@ -1,0 +1,27 @@
+# Everything config.settings.production reads that isn't a secret (the secrets are in
+# swish-diagnostics-secret: ../../secret.example.yaml). The overlays set what differs per
+# environment. Pods read it when they start: after a change, restart the rollout.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swish-diagnostics-config
+data:
+  # The public host name(s), plus "swish-diagnostics": the Host the probes send (the kubelet
+  # would otherwise send the pod's IP, which Django refuses).
+  DJANGO_ALLOWED_HOSTS: swish-diagnostics
+  DJANGO_CSRF_TRUSTED_ORIGINS: ""
+  ENVIRONMENT: ""
+  # api-ocpp's TENANT_SCHEMAS, comma-separated.
+  OCPP_TENANTS: public
+  # "true" when the services' database URLs go through PgBouncer (Azure's port 6432).
+  PGBOUNCER: "false"
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  GUNICORN_WORKERS: "2"
+  SENTRY_TRACES_SAMPLE_RATE: "0.05"
+  # Sign-in with Microsoft: the Entra ID app registration, and the groups (object IDs,
+  # comma-separated) that grant each role. Its client secret is in the Secret.
+  MICROSOFT_TENANT_ID: ""
+  MICROSOFT_CLIENT_ID: ""
+  MICROSOFT_DATA_GROUPS: ""
+  MICROSOFT_SUPPORT_GROUPS: ""

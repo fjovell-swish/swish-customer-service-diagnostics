@@ -1,0 +1,5 @@
+# One namespace per service, named after it, like the other services on the clusters.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: swish-diagnostics
