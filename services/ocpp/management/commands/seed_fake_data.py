@@ -11,8 +11,10 @@ diagnostics and cases), `data` (query the data: the tables and deployments) and 
 and the admin's users).
 
 It (re)creates api-ocpp's tables from the generated models in every tenant's local SQLite file, so
-it can run again at any time, and gives the local api-gateway and api-gireve SQLite files their
-tables (empty) so the admin can show them; a real one (GATEWAY_/GIREVE_DATABASE_URL) is left alone.
+it can run again at any time, and does the same for the local api-gateway and api-gireve SQLite
+files; a real one (GATEWAY_/GIREVE_DATABASE_URL) is left alone. The first tenant, the gateway and
+api-gireve also get locations and tariffs in every state the sync diagnostics (sync/) tell apart:
+see /admin/sync/ as `data`.
 It refuses anything but SQLite: this app must never write to a real api-ocpp (with
 OCPP_DATABASE_URL set, the tenants are a real, read-only Postgres).
 """
@@ -21,6 +23,7 @@ import uuid
 from datetime import datetime
 from datetime import timedelta
 from typing import Any
+from typing import NamedTuple
 
 from django.apps import apps
 from django.conf import settings
@@ -35,19 +38,41 @@ from django.utils import timezone
 from config.roles import DATA
 from config.roles import SUPPORT
 from config.roles import set_roles
+from services.gateway.models import Client as GatewayClient
+from services.gateway.models import Evse as GatewayEvse
+from services.gateway.models import Location as GatewayLocation
+from services.gateway.models import Tariff as GatewayTariff
+from services.gireve.models import CPOLocation
+from services.gireve.models import CPOTariff
+from services.ocpp.models import ChargePointTariffLink
 from services.ocpp.models import ChargePointV16
 from services.ocpp.models import ConnectorV16
 from services.ocpp.models import FirmwareV16
 from services.ocpp.models import Incident
+from services.ocpp.models import Location
 from services.ocpp.models import Maintenance
 from services.ocpp.models import RejectedRfid
+from services.ocpp.models import Tariff
 from services.ocpp.models import TransactionV16
+from sync.common import EVSE_ID_PREFIX
+from sync.common import GATEWAY
+from sync.common import GIREVE
 
 # Local users, one per way in (config/roles.py): username (= password) -> roles; None: superuser.
 USERS: dict[str, set[str] | None] = {"support": {SUPPORT}, "data": {DATA}, "admin": None}
 # A finished session's energy, in Wh: enough not to look like "no energy".
 NORMAL_SESSION_WH = 18_000.0
 FLAPPING_DISCONNECTS = 6
+# When the sync diagnostics' locations and tariffs were last edited, unless a scenario says so.
+SYNCED_AGO = timedelta(days=5)
+SYNC_COORDINATES = {"latitude": "48.856600", "longitude": "2.352200"}
+
+
+class SyncSeed(NamedTuple):
+    """The first tenant's locations and tariffs for the sync diagnostics, by what they show."""
+
+    locations: dict[str, Location]
+    tariffs: dict[str, Tariff]
 
 
 def is_local(connection: BaseDatabaseWrapper) -> bool:
@@ -152,6 +177,82 @@ class Seeder:
             "created_at": self.ago(minutes=40),
         }
         self.save(RejectedRfid(**(values | fields)))
+
+    def location(self, name: str, **fields: Any) -> Location:
+        values: dict[str, Any] = {
+            "id": uuid.uuid4(),
+            "name": name,
+            "address": "1 Rue de l'Exemple",
+            "postal_code": "75001",
+            "city": "Paris",
+            "country": "FRA",
+            "location_type": "PARKING_LOT",
+            "coordinates": SYNC_COORDINATES,
+            "charger_type": "PUBLIC",
+            "work_place": "PUBLIC",
+            "client": "Fake Parkings Inc.",
+            "sync_ocpi": True,
+            "created_at": self.ago(days=200),
+            "last_updated": self.now - SYNCED_AGO,
+        }
+        return self.save(Location(**(values | fields)))
+
+    def tariff(self, name: str, **fields: Any) -> Tariff:
+        values: dict[str, Any] = {
+            "id": uuid.uuid4(),
+            "name": name,
+            "currency": "EUR",
+            "customer": "Fake Parkings Inc.",
+            "type": "DEFAULT",
+            "elements": [{"price_components": [{"type": "ENERGY", "price": 0.35}]}],
+            "tariff_alt_text": [{"language": "en", "text": "0.35 EUR/kWh"}],
+            "created_at": self.ago(days=200),
+            "last_updated": self.now - SYNCED_AGO,
+        }
+        return self.save(Tariff(**(values | fields)))
+
+    def site(self, location: Location, identity: str, evse_id: int, tariff: Tariff) -> None:
+        """A synced location's charger: one connector, one tariff, nothing changed lately."""
+        charge_point = self.charge_point(identity, location.name, location=location)
+        self.connector(
+            charge_point,
+            1,
+            evse_id=evse_id,
+            format="SOCKET",
+            created_at=self.ago(days=200),
+            updated_at=self.ago(days=20),
+        )
+        self.save(ChargePointTariffLink(charge_point=charge_point, tariff=tariff))
+
+    def seed_sync(self) -> SyncSeed:
+        """Locations and tariffs for /admin/sync/: one per verdict and common cause."""
+        tariffs = {
+            "in_sync": self.tariff("Sync: in the gateway"),
+            "never_synced": self.tariff("Sync: never reached the gateway"),
+            "edited": self.tariff(
+                "Sync: edited since its last sync", last_updated=self.ago(days=2)
+            ),
+            "no_elements": self.tariff("Sync: no elements, can't be serialized", elements=None),
+        }
+        locations = {
+            "in_sync": self.location("Sync: in the gateway"),
+            "never_synced": self.location("Sync: never picked up"),
+            "missing_tariff": self.location("Sync: its tariff is not in the gateway"),
+            "private": self.location("Sync: sync_ocpi off", sync_ocpi=False),
+            "moved_charger": self.location("Sync: charger moved here from another location"),
+            "added_connector": self.location("Sync: connector added after the last sync"),
+            "edited_today": self.location("Sync: edited today", last_updated=self.ago(hours=1)),
+        }
+        self.site(locations["in_sync"], "SYNC-OK-01", 9001, tariffs["in_sync"])
+        self.site(locations["never_synced"], "SYNC-NEW-01", 9002, tariffs["in_sync"])
+        self.site(locations["missing_tariff"], "SYNC-TARIFF-01", 9003, tariffs["never_synced"])
+        self.site(locations["moved_charger"], "SYNC-MOVED-01", 9005, tariffs["in_sync"])
+        self.site(locations["added_connector"], "SYNC-ADDED-01", 9006, tariffs["edited"])
+        self.site(locations["edited_today"], "SYNC-TODAY-01", 9007, tariffs["in_sync"])
+        added_to = ChargePointV16.objects.using(self.alias).get(identity="SYNC-ADDED-01")
+        added = {"created_at": self.ago(days=1), "updated_at": self.ago(days=1)}
+        self.connector(added_to, 2, evse_id=9016, format="SOCKET", **added)
+        return SyncSeed(locations, tariffs)
 
     def seed_public(self) -> None:
         healthy = self.charge_point("SEED-OK-01", "Healthy charger")
@@ -316,6 +417,105 @@ class Seeder:
         self.transaction(connector, energy_delivered=50.0, reason="power_loss")
 
 
+def seed_gateway(sync: SyncSeed, now: datetime) -> None:
+    """api-gateway's copy: what the sync diagnostics compare the first tenant with."""
+    timestamps = {"created_at": now, "updated_at": now}
+    client = GatewayClient.objects.create(id_db=uuid.uuid4(), name="Fake Parkings", **timestamps)
+
+    def location(key: str, updated_at: datetime = now) -> GatewayLocation:
+        return GatewayLocation.objects.create(
+            id_db=uuid.uuid4(),
+            record_id=str(sync.locations[key].id),
+            name=sync.locations[key].name,
+            client=client,
+            created_at=now,
+            updated_at=updated_at,
+        )
+
+    def tariff(key: str, last_updated: datetime) -> GatewayTariff:
+        return GatewayTariff.objects.create(
+            id_db=uuid.uuid4(),
+            record_id=str(sync.tariffs[key].id),
+            currency="EUR",
+            last_updated=last_updated,
+            **timestamps,
+        )
+
+    def evse(evse_id: int, at: GatewayLocation, carrying: GatewayTariff) -> None:
+        GatewayEvse.objects.create(
+            id_db=uuid.uuid4(),
+            evse_id=f"{EVSE_ID_PREFIX}{evse_id}",
+            uid=str(evse_id),
+            status="AVAILABLE",
+            location=at,
+            tariff=carrying,
+            **timestamps,
+        )
+
+    # The same instant as api-ocpp's copy: that is what "in sync" means for a tariff.
+    in_sync = tariff("in_sync", now - SYNCED_AGO)
+    edited = tariff("edited", now - timedelta(days=30))
+    synced = location("in_sync")
+    evse(9001, synced, in_sync)
+    # The moved charger's EVSE is still under its old location here.
+    evse(9005, synced, in_sync)
+    evse(9006, location("added_connector", now - timedelta(days=10)), edited)
+
+
+def seed_gireve(sync: SyncSeed, now: datetime) -> None:
+    """What api-gireve serves Gireve: one location that is fine and one that breaks OCPI."""
+    timestamps = {"created_at": now, "updated_at": now}
+    tariff_id = str(sync.tariffs["in_sync"].id)
+    CPOTariff.objects.create(
+        id_db=uuid.uuid4(), record_id=tariff_id, currency="EUR", last_updated=now, **timestamps
+    )
+
+    def location(key: str, evse_id: int, **fields: Any) -> None:
+        last_updated = now.isoformat()
+        connector = {
+            "id": "1",
+            "standard": "IEC_62196_T2",
+            "format": "SOCKET",
+            "power_type": "AC_3_PHASE",
+            "voltage": 230,
+            "amperage": 32,
+            "tariff_id": tariff_id,
+            "last_updated": last_updated,
+        }
+        values: dict[str, Any] = {
+            "id_db": uuid.uuid4(),
+            "record_id": str(sync.locations[key].id),
+            "name": sync.locations[key].name,
+            "type": "PARKING_LOT",
+            "address": "1 Rue de l'Exemple",
+            "city": "Paris",
+            "postal_code": "75001",
+            "country": "FRA",
+            "coordinates": SYNC_COORDINATES,
+            "evses": [
+                {
+                    "uid": str(evse_id),
+                    "evse_id": f"{EVSE_ID_PREFIX}{evse_id}",
+                    "status": "AVAILABLE",
+                    "connectors": [connector],
+                    "last_updated": last_updated,
+                }
+            ],
+            "last_updated": now,
+        }
+        CPOLocation.objects.create(**(values | timestamps | fields))
+
+    location("in_sync", 9001)
+    # As typed in the CSMS before libft #132: Gireve drops it without telling us.
+    location(
+        "never_synced",
+        9002,
+        name="Sync: coordinates as typed, country in alpha-2",
+        country="FR",
+        coordinates={"latitude": "48.8566", "longitude": "2.35"},
+    )
+
+
 class Command(BaseCommand):
     help = "Fill the local api-ocpp databases (SQLite) with fake chargers. Never a real one."
 
@@ -335,15 +535,17 @@ class Command(BaseCommand):
             # The first tenant gets every scenario; the others show the cross-tenant search.
             if position == 0:
                 seeder.seed_public()
+                sync = seeder.seed_sync()
             else:
                 seeder.seed_other_tenant()
             count = ChargePointV16.objects.using(alias).count()
             self.stdout.write(f"{alias}: {count} fake chargers")
 
-        for service in settings.SERVICE_DATABASES:
+        for service, seed in ((GATEWAY, seed_gateway), (GIREVE, seed_gireve)):
             if is_local(connections[service]):
                 self.reset_tables(connections[service], service)
-                self.stdout.write(f"{service}: empty tables")
+                seed(sync, now)
+                self.stdout.write(f"{service}: the sync diagnostics' fake locations and tariffs")
 
         for username, roles in USERS.items():
             if User.objects.filter(username=username).exists():

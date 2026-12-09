@@ -31,7 +31,7 @@
   </form>
   {% endif %}
   {% if can_handle_cases %}<a href="{% url 'start' %}">Diagnostics</a> /{% endif %}
-  {% if can_query_data %}<a href="{% url 'deployment-status' %}">Deployments</a> /{% endif %}
+  {% if can_query_data %}<a href="{% url 'deployment-status' %}">Deployments</a> / <a href="{% url 'sync-report' %}">Sync</a> /{% endif %}
   {% block welcome-msg %}{{ block.super }}{% endblock %}
   {% block userlinks %}{{ block.super }}{% endblock %}
 </div>

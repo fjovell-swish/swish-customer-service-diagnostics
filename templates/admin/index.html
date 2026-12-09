@@ -28,6 +28,10 @@ below them (the cases and the services' tables).
         <th scope="row"><a href="{% url 'deployment-status' %}">Deployments</a></th>
         <td class="quiet">What each service runs in staging and production.</td>
       </tr>
+      <tr>
+        <th scope="row"><a href="{% url 'sync-report' %}">Sync diagnostics</a></th>
+        <td class="quiet">Locations and tariffs missing from the gateway or Gireve, and why.</td>
+      </tr>
       {% endif %}
       {% if can_handle_cases or can_query_data %}
       <tr>

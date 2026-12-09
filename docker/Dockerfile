@@ -48,6 +48,7 @@ COPY deployments ./deployments
 COPY mcp_api ./mcp_api
 COPY diagnostics ./diagnostics
 COPY services ./services
+COPY sync ./sync
 COPY templates ./templates
 
 # Still root: the static files and the bytecode are written now, so nothing in /app has to be

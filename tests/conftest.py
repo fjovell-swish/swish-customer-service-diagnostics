@@ -37,13 +37,23 @@ from deployments.status import KubeResult
 from diagnostics.assistant import Assessment
 from diagnostics.snapshot import Snapshot
 from diagnostics.snapshot import ocpp_alias
+from services.gateway.models import Client as GatewayClient
+from services.gateway.models import Evse as GatewayEvse
+from services.gateway.models import Location as GatewayLocation
+from services.gateway.models import Tariff as GatewayTariff
+from services.gireve.models import CPOLocation
+from services.gireve.models import CPOTariff
+from services.ocpp.models import ChargePointTariffLink
 from services.ocpp.models import ChargePointV16
 from services.ocpp.models import ConnectorV16
 from services.ocpp.models import FirmwareV16
 from services.ocpp.models import Incident
+from services.ocpp.models import Location
 from services.ocpp.models import Maintenance
 from services.ocpp.models import RejectedRfid
+from services.ocpp.models import Tariff
 from services.ocpp.models import TransactionV16
+from sync.common import Diagnosis
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -360,5 +370,203 @@ def make_assessment() -> Callable[..., Assessment]:
             "ticket_description": "Offline since 10:02.\nNo power on site.",
         }
         return Assessment(**(values | overrides))
+
+    return factory
+
+
+# --- Sync diagnostics ---
+
+
+@pytest.fixture
+def messages() -> Callable[[Diagnosis, str], list[str]]:
+    """A diagnosis' findings of one level, as text."""
+
+    def of_level(diagnosis: Diagnosis, level: str) -> list[str]:
+        return [finding.message for finding in diagnosis.findings if finding.level == level]
+
+    return of_level
+
+
+@pytest.fixture
+def make_location(now: datetime) -> Callable[..., Location]:
+    """An api-ocpp location the sync takes as is."""
+
+    def factory(**overrides: Any) -> Location:
+        values: dict[str, Any] = {
+            "id": uuid.uuid4(),
+            "name": "Parking Nord",
+            "address": "1 Rue de l'Exemple",
+            "postal_code": "75001",
+            "city": "Paris",
+            "country": "FRA",
+            "location_type": "PARKING_LOT",
+            "coordinates": {"latitude": "48.856600", "longitude": "2.352200"},
+            "charger_type": "PUBLIC",
+            "work_place": "PUBLIC",
+            "client": "ACME",
+            "sync_ocpi": True,
+            "created_at": now - timedelta(days=30),
+            "last_updated": now - timedelta(days=3),
+        }
+        return Location(**(values | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_tariff(now: datetime) -> Callable[..., Tariff]:
+    """An api-ocpp tariff the sync takes as is."""
+
+    def factory(**overrides: Any) -> Tariff:
+        values: dict[str, Any] = {
+            "id": uuid.uuid4(),
+            "name": "Public AC",
+            "currency": "EUR",
+            "customer": "ACME",
+            "type": "DEFAULT",
+            "elements": [{"price_components": [{"type": "ENERGY", "price": 0.35}]}],
+            "tariff_alt_text": [{"language": "en", "text": "0.35 EUR/kWh"}],
+            "created_at": now - timedelta(days=30),
+            "last_updated": now - timedelta(days=3),
+        }
+        return Tariff(**(values | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_tariff_link() -> Callable[[ChargePointV16, Tariff], ChargePointTariffLink]:
+    def factory(charge_point: ChargePointV16, tariff: Tariff) -> ChargePointTariffLink:
+        return ChargePointTariffLink(charge_point=charge_point, tariff=tariff)
+
+    return factory
+
+
+@pytest.fixture
+def make_gateway_location(service_tables: None, now: datetime) -> Callable[..., GatewayLocation]:
+    """A location saved in api-gateway's test database, with its client."""
+
+    def factory(record_id: str, **overrides: Any) -> GatewayLocation:
+        timestamps = {"created_at": now, "updated_at": now}
+        client, _ = GatewayClient.objects.get_or_create(
+            name="ACME", defaults={"id_db": uuid.uuid4()} | timestamps
+        )
+        values: dict[str, Any] = {"id_db": uuid.uuid4(), "record_id": record_id, "client": client}
+        return GatewayLocation.objects.create(**(values | timestamps | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_gateway_tariff(service_tables: None, now: datetime) -> Callable[..., GatewayTariff]:
+    def factory(record_id: str, **overrides: Any) -> GatewayTariff:
+        values: dict[str, Any] = {
+            "id_db": uuid.uuid4(),
+            "record_id": record_id,
+            "currency": "EUR",
+            "last_updated": now - timedelta(days=3),
+            "created_at": now,
+            "updated_at": now,
+        }
+        return GatewayTariff.objects.create(**(values | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_gateway_evse(service_tables: None, now: datetime) -> Callable[..., GatewayEvse]:
+    def factory(evse_id: str, location: GatewayLocation, **overrides: Any) -> GatewayEvse:
+        values: dict[str, Any] = {
+            "id_db": uuid.uuid4(),
+            "evse_id": evse_id,
+            "uid": evse_id[-4:],
+            "status": "AVAILABLE",
+            "location": location,
+            "created_at": now,
+            "updated_at": now,
+        }
+        return GatewayEvse.objects.create(**(values | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_ocpi_connector(now: datetime) -> Callable[..., dict[str, Any]]:
+    """A connector as api-gireve stores it inside an EVSE, valid in OCPI 2.1.1."""
+
+    def factory(**overrides: Any) -> dict[str, Any]:
+        values: dict[str, Any] = {
+            "id": "1",
+            "standard": "IEC_62196_T2",
+            "format": "SOCKET",
+            "power_type": "AC_3_PHASE",
+            "voltage": 230,
+            "amperage": 32,
+            "tariff_id": "TARIFF-1",
+            "last_updated": now.isoformat(),
+        }
+        return values | overrides
+
+    return factory
+
+
+@pytest.fixture
+def make_ocpi_evse(
+    make_ocpi_connector: Callable[..., dict[str, Any]], now: datetime
+) -> Callable[..., dict[str, Any]]:
+    """An EVSE as api-gireve stores it inside a location, valid in OCPI 2.1.1."""
+
+    def factory(**overrides: Any) -> dict[str, Any]:
+        values: dict[str, Any] = {
+            "uid": "1007",
+            "evse_id": "FR*SWI*E1007",
+            "status": "AVAILABLE",
+            "capabilities": ["RFID_READER"],
+            "connectors": [make_ocpi_connector()],
+            "last_updated": now.isoformat(),
+        }
+        return values | overrides
+
+    return factory
+
+
+@pytest.fixture
+def make_cpo_location(
+    make_ocpi_evse: Callable[..., dict[str, Any]], now: datetime
+) -> Callable[..., CPOLocation]:
+    """A location as api-gireve serves it to Gireve, valid in OCPI 2.1.1 (not saved)."""
+
+    def factory(**overrides: Any) -> CPOLocation:
+        values: dict[str, Any] = {
+            "id_db": uuid.uuid4(),
+            "record_id": str(uuid.uuid4()),
+            "type": "PARKING_LOT",
+            "name": "Parking Nord",
+            "address": "1 Rue de l'Exemple",
+            "city": "Paris",
+            "postal_code": "75001",
+            "country": "FRA",
+            "coordinates": {"latitude": "48.856600", "longitude": "2.352200"},
+            "evses": [make_ocpi_evse()],
+            "last_updated": now - timedelta(days=3),
+            "created_at": now,
+            "updated_at": now,
+        }
+        return CPOLocation(**(values | overrides))
+
+    return factory
+
+
+@pytest.fixture
+def make_cpo_tariff(service_tables: None, now: datetime) -> Callable[..., CPOTariff]:
+    def factory(record_id: str = "TARIFF-1") -> CPOTariff:
+        return CPOTariff.objects.create(
+            id_db=uuid.uuid4(),
+            record_id=record_id,
+            currency="EUR",
+            last_updated=now,
+            created_at=now,
+            updated_at=now,
+        )
 
     return factory

@@ -1,7 +1,8 @@
 """
 The two ways in, as roles:
 
-    data      query the data: every service table (read-only), per tenant, and the deployments page
+    data      query the data: every service table (read-only), per tenant, the deployments page
+              and the sync diagnostics
     support   customer service: the diagnostics workflow and the case history
 
 A role is a Django group of the same name. Signing in with Microsoft sets them from the person's

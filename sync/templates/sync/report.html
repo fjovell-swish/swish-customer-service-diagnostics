@@ -1,0 +1,65 @@
+{% extends "sync/base.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Sync report</div>
+{% endblock breadcrumbs %}
+
+{% block page %}
+<p>
+  Locations and tariffs of the tenant <strong>{{ tenant }}</strong> (switch it in the header) that are in api-ocpp but not in api-gateway.
+  The daily syncs run at 02:00 UTC and cover the previous UTC day.
+</p>
+{% if not available %}
+<p class="errornote">This deployment has no api-gateway database (GATEWAY_DATABASE_URL), so there is nothing to compare api-ocpp with.</p>
+{% else %}
+<form class="options" method="get">
+  <label><input type="checkbox" name="only_syncable"{% if only_syncable %} checked{% endif %}> Only what the sync should push</label>
+  <label><input type="checkbox" name="include_pending"{% if include_pending %} checked{% endif %}> Also list rows changed since the last daily sync</label>
+  <input type="submit" value="Update">
+</form>
+<p class="muted">
+  {% if only_syncable %}Only locations with sync_ocpi and an active charge point, and tariffs linked to an active charge point.
+  {% else %}Every location and tariff. Only locations with sync_ocpi and an active charge point are synced.{% endif %}
+</p>
+
+<div class="module">
+  <table class="sync-table">
+    <caption>Summary</caption>
+    <thead><tr><th>Entity</th><th>In api-ocpp</th><th>Missing in gateway</th><th>Pending tonight's sync</th></tr></thead>
+    <tbody>
+    {% for name, columns, entity in entities %}
+      <tr><td>{{ name|capfirst }}</td><td>{{ entity.checked }}</td><td>{{ entity.missing|length }}</td><td>{{ entity.pending }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% for name, columns, entity in entities %}
+<div class="module">
+  <table class="sync-table">
+    <caption>{{ name|capfirst }} missing in gateway ({{ entity.missing|length }})</caption>
+    {% if entity.missing %}
+    <thead><tr>{% for column in columns %}<th>{{ column }}</th>{% endfor %}<th></th></tr></thead>
+    <tbody>
+    {% for row in entity.missing %}
+      <tr>
+        {% for value in row.values %}<td>{{ value|default_if_none:"" }}</td>{% endfor %}
+        <td><a href="{% url 'sync-diagnosis' name %}?ids={{ row.id }}">Diagnose</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    {% endif %}
+  </table>
+  {% if entity.missing %}
+  <form method="post" action="{% url 'sync-diagnosis' name %}">
+    {% csrf_token %}
+    <input type="hidden" name="ids" value="{% for row in entity.missing %}{{ row.id }} {% endfor %}">
+    <input type="submit" value="Diagnose all {{ entity.missing|length }}">
+  </form>
+  {% else %}
+  <p class="muted">Nothing is missing.</p>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+{% endblock page %}

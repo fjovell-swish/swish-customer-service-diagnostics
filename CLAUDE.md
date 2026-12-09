@@ -21,7 +21,8 @@ app asks only the questions that matter, then writes a diagnosis (likely cause, 
 steps, customer reply, ticket summary). See README.md for the questions and rules.
 
 It also replaces the former swish-admin: the `data` role browses every table of api-ocpp,
-api-gateway and api-gireve in the admin (read-only) and sees the deployments page.
+api-gateway and api-gireve in the admin (read-only) and sees the deployments page and the sync
+diagnostics (what never reached the gateway or Gireve, and why).
 
 Python 3.15, Django 6.1, pip-tools lockfiles. It reads **api-ocpp's database, read-only**, one
 connection alias per tenant schema (`ocpp_<tenant>`), and **api-gateway's and api-gireve's**, one
@@ -69,6 +70,13 @@ and this repo lives under a personal account, so GitHub refuses to run them from
   three services. `seed_fake_data.py`: fake chargers in the local SQLite tenants, one per problem
   the workflow diagnoses (refuses anything but SQLite), and empty local gateway and gireve tables.
   A new rule or check is worth a fake charger there.
+- `sync/`: the sync diagnostics at `/admin/sync/` (`data` role), ported from workflow's
+  `diagnostics/` scripts. `report.py` (in api-ocpp but not in the gateway), `tariffs.py`,
+  `locations.py` and `gireve.py`: each has its queries (`read_*`, Django ORM, never raw SQL) and
+  a **pure** `diagnose()` over what they return, giving a `Diagnosis` (verdict, findings, next
+  step: `common.py`). Their header comments say which code of workflow, api-ocpp, libft and
+  api-gateway each check mirrors: keep them in step with it. `views.py` + `templates/sync/`: the
+  pages. Nothing pushes: that stays with workflow's `diagnostics.sync_*`.
 - `deployments/`: the deployments page. `registry.py` mirrors the
   services' `ci-cd.y*ml`; update it when they change.
 - `config/settings/`: `base` (shared), `local` (default for `manage.py` and pytest; SQLite, no
@@ -112,6 +120,10 @@ and this repo lives under a personal account, so GitHub refuses to run them from
   default (first tenant) is only a fallback.
 - Field values (statuses, error codes, rejection kinds, stop reasons) are the strings api-ocpp
   stores. Check its enums (`swish-charge/api-ocpp`, `src/models/enums/`) before matching on a new one.
+- api-gateway's timestamps have no time zone (UTC or Paris wall time, depending on its
+  database): compare them through `sync.common.gateway_instants()`, `same_instant()` and
+  `changed_after()`, never directly. api-gateway and api-gireve are optional when deployed: a
+  page that reads one checks `sync.common.configured()` first.
 - Two roles (`config/roles.py`): `data` (service tables, deployments) and `support` (diagnostics,
   cases); check them with `has_role()` / `role_required()`, never with `is_staff`. Signing in with
   Microsoft sets them from the Entra groups in the ID token (`MICROSOFT_DATA_GROUPS`,

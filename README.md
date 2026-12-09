@@ -131,8 +131,10 @@ diagnoses, with timestamps relative to now. Run it again whenever you want fresh
 | `SEED-TENANT-02` | second | power held back (`suspended_evse`), a session stopped early |
 
 It only ever writes to local SQLite: with `OCPP_DATABASE_URL` set it refuses to run. It also
-gives the local api-gateway and api-gireve SQLite files their tables, empty, so the admin shows
-them; set `GATEWAY_DATABASE_URL` / `GIREVE_DATABASE_URL` (read-only users) to browse real ones.
+(re)creates the local api-gateway and api-gireve SQLite files' tables and fills them, with the
+first tenant, for the sync diagnostics below (locations and tariffs named `Sync: ...`, chargers
+`SYNC-...`); set `GATEWAY_DATABASE_URL` / `GIREVE_DATABASE_URL` (read-only users) to browse real
+ones, which it leaves alone.
 
 To look at real chargers, point it at an environment's api-ocpp through a **read-only** user:
 
@@ -145,6 +147,39 @@ variable set in the shell wins over it. The same goes for the Claude key and the
 
 `docker compose up --build web` runs the production image locally, migrated, on the compose
 Postgres (see docker-compose.yml).
+
+## Sync diagnostics
+
+For the `data` role, at `/admin/sync/` ("Sync" in the header): which api-ocpp locations and
+tariffs never reached api-gateway or Gireve, and why. They are the read-only half of workflow's
+`diagnostics/` scripts, on the Django ORM (`sync/`); api-ocpp is read in the tenant chosen in the
+header.
+
+| Page | What it does |
+| --- | --- |
+| Report (`/admin/sync/`) | Locations and tariffs in api-ocpp but not in api-gateway, each with a link to its diagnosis. Options: only what the sync should push (locations with `sync_ocpi` and an active charge point, tariffs linked to an active one), and also listing rows changed since the last daily sync (02:00 UTC, previous UTC day), which tonight's run should push |
+| Tariffs (`/admin/sync/tariffs/`) | Why each given tariff is missing or out of date in the gateway, and which locations it holds back |
+| Locations (`/admin/sync/locations/`) | The same for locations, replaying each step of the sync: selection, validation, the EVSEs libft builds, their tariffs, the gateway's unique EVSE ids |
+| Gireve (`/admin/sync/gireve/`) | Why Gireve may not keep our (CPO) locations: what api-gireve serves it (`locations_cpo`, `tariffs_cpo`) checked against OCPI 2.1.1, for the given ids or for every location |
+
+Each id gets one verdict, with the reasons as BLOCKER, WARNING and INFO lines. Only blockers and
+the other side's copy decide the verdict; warnings explain problems a sync won't fix.
+
+| Verdict | Meaning |
+| --- | --- |
+| BLOCKED | Something prevents the sync (the BLOCKER lines) |
+| NOT PICKED UP | Nothing blocks it; the scheduled sync never selected it, or hasn't run yet |
+| OUT OF DATE | In the gateway, but api-ocpp changed since |
+| OK | Up to date |
+
+Nothing is pushed from here: this app never writes to the services, so pushing a tariff or a
+location again stays with workflow's `python -m diagnostics.sync_tariffs` / `sync_locations`
+(through api-ocpp's API). Without `GATEWAY_DATABASE_URL` (or `GIREVE_DATABASE_URL`), the pages
+that need it say so.
+
+The gateway keeps its times without a time zone, as UTC or Paris wall time depending on its
+database's default: the diagnoses accept either reading and, when ordering, take the earliest,
+so an unsynced change is never reported as synced.
 
 ## The MCP API
 

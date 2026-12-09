@@ -8,6 +8,7 @@
 !mcp_api/
 !diagnostics/
 !services/
+!sync/
 !templates/
 !docker/entrypoint.sh
 !docker/healthcheck.py

@@ -15,6 +15,8 @@ from diagnostics.views import case_detail
 from diagnostics.views import guide
 from diagnostics.views import start
 from mcp_api.views import tokens
+from sync.views import sync_diagnosis
+from sync.views import sync_report
 
 admin.site.site_header = "Swish charger diagnostics"
 admin.site.site_title = "Swish charger diagnostics"
@@ -42,6 +44,14 @@ urlpatterns = [
         "admin/deployments/",
         admin.site.admin_view(role_required(DATA)(deployment_status)),
         name="deployment-status",
+    ),
+    path(
+        "admin/sync/", admin.site.admin_view(role_required(DATA)(sync_report)), name="sync-report"
+    ),
+    path(
+        "admin/sync/<str:kind>/",
+        admin.site.admin_view(role_required(DATA)(sync_diagnosis)),
+        name="sync-diagnosis",
     ),
     # Before admin/, which would otherwise take these URLs.
     path("admin/doc/", include(admindocs_patterns)),

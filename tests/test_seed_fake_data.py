@@ -1,6 +1,8 @@
 """seed_fake_data: fills the local tenants, again and again, and never a real api-ocpp."""
 
+from collections.abc import Callable
 from collections.abc import Iterator
+from datetime import datetime
 from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
@@ -25,9 +27,21 @@ from diagnostics.workflow import Situation
 from diagnostics.workflow import diagnose
 from diagnostics.workflow import next_question
 from services.gateway.models import Evse
+from services.gireve.models import CPOLocation
 from services.gireve.models import CPOToken
 from services.ocpp.management.commands import seed_fake_data
 from services.ocpp.models import ChargePointV16
+from services.ocpp.models import Location
+from services.ocpp.models import Tariff
+from sync.common import BLOCKED
+from sync.common import NOT_PICKED_UP
+from sync.common import OK
+from sync.common import OUT_OF_DATE
+from sync.common import Diagnosis
+from sync.gireve import diagnose_gireve_locations
+from sync.locations import diagnose_locations
+from sync.report import build_report
+from sync.tariffs import diagnose_tariffs
 
 # The command recreates tables, which SQLite can't do inside a test's transaction.
 pytestmark = [
@@ -55,8 +69,8 @@ def seed(local_tenants: None) -> str:
 def test_seed_fake_data_fills_every_tenant(seed: str, tenants: list[str]) -> None:
     counts = [ChargePointV16.objects.using(ocpp_alias(t)).count() for t in tenants]
 
-    assert counts == [17, 2]
-    assert f"{ocpp_alias(tenants[0])}: 17 fake chargers" in seed
+    assert counts == [23, 2]
+    assert f"{ocpp_alias(tenants[0])}: 23 fake chargers" in seed
 
 
 @pytest.mark.parametrize(
@@ -78,7 +92,7 @@ def test_seed_fake_data_runs_again(seed: str, tenants: list[str]) -> None:
 
     call_command("seed_fake_data", stdout=out)
 
-    assert ChargePointV16.objects.using(ocpp_alias(tenants[0])).count() == 17
+    assert ChargePointV16.objects.using(ocpp_alias(tenants[0])).count() == 23
     assert "Created the user" not in out.getvalue()
 
 
@@ -157,10 +171,92 @@ def test_seed_fake_data_refuses_a_real_api_ocpp(
     assert ChargePointV16.objects.using(ocpp_alias(tenants[0])).count() == 0
 
 
-def test_seed_fake_data_gives_local_gateway_and_gireve_their_tables(seed: str) -> None:
-    assert Evse.objects.count() == CPOToken.objects.count() == 0
-    assert "gateway: empty tables" in seed
-    assert "gireve: empty tables" in seed
+@pytest.fixture
+def seeded_services(seed: str) -> Iterator[str]:
+    """The seed, with api-gateway's and api-gireve's tables emptied afterwards."""
+    yield seed
+    for service in settings.SERVICE_DATABASES:
+        seed_fake_data.Command().reset_tables(connections[service], service)
+
+
+def test_seed_fake_data_fills_local_gateway_and_gireve(seeded_services: str) -> None:
+    assert Evse.objects.count() == 3
+    assert CPOLocation.objects.count() == 2
+    assert CPOToken.objects.count() == 0
+    assert "gateway: the sync diagnostics' fake locations and tariffs" in seeded_services
+    assert "gireve: the sync diagnostics' fake locations and tariffs" in seeded_services
+
+
+def test_seed_fake_data_sync_report_lists_what_the_gateway_lacks(
+    seeded_services: str, tenants: list[str]
+) -> None:
+    report = build_report(tenants[0], timezone.now())
+
+    assert (report.locations.checked, report.locations.pending) == (7, 1)
+    assert sorted(row["name"] for row in report.locations.missing) == [
+        "Sync: charger moved here from another location",
+        "Sync: its tariff is not in the gateway",
+        "Sync: never picked up",
+        "Sync: sync_ocpi off",
+    ]
+    assert sorted(row["name"] for row in report.tariffs.missing) == [
+        "Sync: never reached the gateway",
+        "Sync: no elements, can't be serialized",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("diagnose_all", "model", "verdicts"),
+    [
+        (
+            diagnose_locations,
+            Location,
+            {
+                "Sync: in the gateway": OK,
+                "Sync: never picked up": NOT_PICKED_UP,
+                "Sync: its tariff is not in the gateway": BLOCKED,
+                "Sync: sync_ocpi off": BLOCKED,
+                "Sync: charger moved here from another location": BLOCKED,
+                "Sync: connector added after the last sync": OUT_OF_DATE,
+                "Sync: edited today": NOT_PICKED_UP,
+            },
+        ),
+        (
+            diagnose_tariffs,
+            Tariff,
+            {
+                "Sync: in the gateway": OK,
+                "Sync: never reached the gateway": NOT_PICKED_UP,
+                "Sync: edited since its last sync": OUT_OF_DATE,
+                "Sync: no elements, can't be serialized": BLOCKED,
+            },
+        ),
+    ],
+)
+def test_seed_fake_data_sync_shows_every_verdict(
+    seeded_services: str,
+    tenants: list[str],
+    diagnose_all: Callable[[str, list[str], datetime], list[Diagnosis]],
+    model: type[Location] | type[Tariff],
+    verdicts: dict[str, str],
+) -> None:
+    ids = [
+        str(id_)
+        for id_ in model.objects.using(ocpp_alias(tenants[0])).values_list("id", flat=True)
+    ]
+
+    diagnoses = diagnose_all(tenants[0], ids, timezone.now())
+
+    assert {diagnosis.name: diagnosis.verdict for diagnosis in diagnoses} == verdicts
+
+
+def test_seed_fake_data_gireve_serves_a_good_and_a_broken_location(seeded_services: str) -> None:
+    verdicts = {diagnosis.name: diagnosis.verdict for diagnosis in diagnose_gireve_locations(None)}
+
+    assert verdicts == {
+        "Sync: in the gateway": OK,
+        "Sync: coordinates as typed, country in alpha-2": BLOCKED,
+    }
 
 
 def test_seed_fake_data_leaves_a_real_gateway_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -172,7 +268,7 @@ def test_seed_fake_data_leaves_a_real_gateway_alone(monkeypatch: pytest.MonkeyPa
     call_command("seed_fake_data", stdout=out)
 
     assert "gateway:" not in out.getvalue()
-    assert "gireve: empty tables" in out.getvalue()
+    assert "gireve: the sync diagnostics' fake locations and tariffs" in out.getvalue()
     for tenant in settings.OCPP_TENANTS:
         seed_fake_data.Command().reset_tables(connections[ocpp_alias(tenant)], "ocpp")
 
@@ -192,4 +288,4 @@ def test_seed_fake_data_creates_missing_tables(local_tenants: None, tenants: lis
 
     call_command("seed_fake_data", stdout=StringIO())
 
-    assert ChargePointV16.objects.using(ocpp_alias(tenants[0])).count() == 17
+    assert ChargePointV16.objects.using(ocpp_alias(tenants[0])).count() == 23

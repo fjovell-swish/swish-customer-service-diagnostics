@@ -1,0 +1,52 @@
+{% extends "sync/base.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; <a href="{% url 'sync-report' %}">Sync report</a> &rsaquo; {{ title }}</div>
+{% endblock breadcrumbs %}
+
+{% block page %}
+{% if not available %}
+<p class="errornote">This deployment has no api-{{ current.service }} database, so this diagnosis can't run.</p>
+{% else %}
+<form class="ids" method="post">
+  {% csrf_token %}
+  <p>
+    <label for="ids">{{ current.ids_label }}{% if current.per_tenant %} of the tenant <strong>{{ tenant }}</strong> (switch it in the header){% endif %}, one per line:</label><br>
+    <textarea id="ids" name="ids" rows="4">{{ ids }}</textarea>
+  </p>
+  <p class="options">
+    {% if kind == "gireve" %}
+    <label><input type="checkbox" name="all"{% if everything %} checked{% endif %}> Every location api-gireve serves</label>
+    <label><input type="checkbox" name="only_problems"{% if only_problems %} checked{% endif %}> Only the ones that are not OK</label>
+    {% endif %}
+    <input type="submit" class="default" value="Diagnose">
+  </p>
+</form>
+
+{% if asked %}
+<div class="module">
+  <table class="sync-table">
+    <caption>{{ diagnoses|length }} diagnos{{ diagnoses|length|pluralize:"is,es" }}{% for verdict, count in counts %} &middot; {{ verdict }}: {{ count }}{% endfor %}</caption>
+    <thead><tr><th>Id</th><th>Name</th><th>Verdict</th><th>Why</th><th>Next</th></tr></thead>
+    <tbody>
+    {% for diagnosis in diagnoses %}
+      <tr>
+        <td><code>{{ diagnosis.id }}</code></td>
+        <td>{{ diagnosis.name }}</td>
+        <td><span class="badge badge-{{ diagnosis.verdict|slugify }}">{{ diagnosis.verdict }}</span></td>
+        <td>
+          <ul class="findings">
+          {% for finding in diagnosis.findings %}
+            <li><span class="badge badge-{{ finding.level|lower }}">{{ finding.level }}</span> {{ finding.message }}</li>
+          {% endfor %}
+          </ul>
+        </td>
+        <td>{{ diagnosis.next_step }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endif %}
+{% endblock page %}
